@@ -1,0 +1,7 @@
+[package]
+name = "spreadsheet_functional_style"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+a1_notation = "0.6.3"
