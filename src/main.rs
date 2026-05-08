@@ -8,7 +8,7 @@ use std::{
 
 use crate::spreadsheet::{
     actions::{Action, transition},
-    structs::{CellValue, Spreadsheet},
+    structs::{CellCoords, CellValue, Spreadsheet},
 };
 
 fn main() {
@@ -41,7 +41,7 @@ fn main() {
 
                         if let RangeOrCell::Cell(address) = a1_ref {
                             let (row, col) = (address.row.y, address.column.x);
-                            Some(Action::UpdateCellXY(row, col, cell_val))
+                            Some(Action::UpdateCellXY(row + 1, col + 1, cell_val))
                         } else {
                             None
                         }
@@ -66,5 +66,25 @@ fn main() {
 }
 
 fn render(state: &Spreadsheet) {
+    let coords = state.cells.keys();
+    let (max_row, max_col) = coords
+        .map(|c| (c.row, c.col))
+        .fold((0, 0), |(mr, mc), (r, c)| (mr.max(r), mc.max(c)));
+
     println!("\nCurrent State: {:?}", state.cells);
+
+    println!("Max row: {}, Max col: {}", max_row, max_col);
+    println!("----");
+    for row in 1..=max_row {
+        for col in 1..=max_col {
+            let current_cell = state.cells.get(&CellCoords { row, col });
+
+            let cell_value = match current_cell {
+                Some(value) => format!("[{:?}]", value),
+                None => "[ ]".to_string(),
+            };
+            print!("{} ", cell_value);
+        }
+        println!("\n----");
+    }
 }
