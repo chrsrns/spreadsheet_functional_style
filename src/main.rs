@@ -2,6 +2,7 @@ mod spreadsheet;
 
 use a1_notation::{A1, RangeOrCell};
 use std::{
+    collections::HashMap,
     io::{self, Write},
     str::FromStr,
 };
@@ -70,6 +71,15 @@ fn render(state: &Spreadsheet) {
     let (max_row, max_col) = coords
         .map(|c| (c.row, c.col))
         .fold((0, 0), |(mr, mc), (r, c)| (mr.max(r), mc.max(c)));
+    let col_widths = state
+        .cells
+        .iter()
+        .fold(HashMap::new(), |mut widths, (coords, value)| {
+            let len = format!("{:?}", value).len();
+            let max = widths.entry(coords.col).or_insert(len);
+            *max = (*max).max(len);
+            widths
+        });
 
     println!("\nCurrent State: {:?}", state.cells);
 
@@ -78,12 +88,21 @@ fn render(state: &Spreadsheet) {
     for row in 1..=max_row {
         for col in 1..=max_col {
             let current_cell = state.cells.get(&CellCoords { row, col });
+            let current_col_width = col_widths.get(&col).cloned().unwrap_or(0);
 
             let cell_value = match current_cell {
-                Some(value) => format!("[{:?}]", value),
-                None => "[ ]".to_string(),
+                Some(value) => {
+                    let value_str = format!("{:?}", value);
+                    let padding = current_col_width
+                        .checked_sub(value_str.len())
+                        .unwrap_or_default();
+
+                    format!("[{}{}]", value_str, " ".repeat(padding))
+                }
+                None => format!("[{}]", " ".repeat(current_col_width)),
             };
-            print!("{} ", cell_value);
+
+            print!("{}", cell_value);
         }
         println!("\n----");
     }
