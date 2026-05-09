@@ -10,10 +10,10 @@ pub fn transition(current_state: Spreadsheet, action: Action) -> Spreadsheet {
 
     match action {
         Action::UpdateCellXY(row, col, value) => {
-            next_state.cells.insert(CellCoords { row, col }, value);
+            next_state = next_state.set_cell_value(CellCoords { row, col }, value)
         }
         Action::ClearBoard => {
-            next_state.cells.clear();
+            next_state = next_state.clear_cells();
         }
     }
 

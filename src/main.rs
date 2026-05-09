@@ -67,27 +67,22 @@ fn main() {
 }
 
 fn render(state: &Spreadsheet) {
-    let coords = state.cells.keys();
-    let (max_row, max_col) = coords
-        .map(|c| (c.row, c.col))
-        .fold((0, 0), |(mr, mc), (r, c)| (mr.max(r), mc.max(c)));
-    let col_widths = state
-        .cells
-        .iter()
-        .fold(HashMap::new(), |mut widths, (coords, value)| {
+    let (max_row, max_col, col_widths, merged_cells) = state.evaled_cells_iter().fold(
+        (0, 0, HashMap::new(), HashMap::new()),
+        |(mr, mc, mut cw, mut merged), cell| {
+            let (coords, value) = (cell.0, cell.1);
             let len = format!("{:?}", value).len();
-            let max = widths.entry(coords.col).or_insert(len);
+            let max = cw.entry(coords.col).or_insert(len);
             *max = (*max).max(len);
-            widths
-        });
+            merged.insert(coords, value);
+            (mr.max(coords.row), mc.max(coords.col), cw, merged)
+        },
+    );
 
-    println!("\nCurrent State: {:?}", state.cells);
-
-    println!("Max row: {}, Max col: {}", max_row, max_col);
     println!("----");
     for row in 1..=max_row {
         for col in 1..=max_col {
-            let current_cell = state.cells.get(&CellCoords { row, col });
+            let current_cell = merged_cells.get(&CellCoords { row, col });
             let current_col_width = col_widths.get(&col).cloned().unwrap_or(0);
 
             let cell_value = match current_cell {
@@ -104,6 +99,7 @@ fn render(state: &Spreadsheet) {
 
             print!("{}", cell_value);
         }
-        println!("\n----");
+        println!();
     }
+    println!("----");
 }
