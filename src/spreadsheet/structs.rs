@@ -31,8 +31,26 @@ impl Spreadsheet {
     // TODO: Implement
     fn evaluate(&self) {}
 
-    pub fn set_cell_value(mut self, coords: CellCoords, value: CellValue) -> Self {
-        self.cells.insert(coords, value);
+    pub fn set_cell_value(mut self, coords: CellCoords, raw_val: String) -> Self {
+        // Parse String to CellValue
+        // If empty or blank, parse as `CellValue::Empty`
+        // If parse-able to an `f64`, parse as `CellValue::Number`
+        // If starts with "=", parse as `CellValue::Formula`
+        // Otherwise, parse as `CellValue::String`
+        let cell_value = match raw_val.trim() {
+            "" => CellValue::Empty,
+            _ => {
+                if let Ok(num) = raw_val.trim().parse::<f64>() {
+                    CellValue::Number(num)
+                } else if raw_val.starts_with('=') {
+                    CellValue::Formula(raw_val.trim().to_string())
+                } else {
+                    CellValue::String(raw_val.trim().to_string())
+                }
+            }
+        };
+
+        self.cells.insert(coords, cell_value);
         self.evaluate();
         self
     }

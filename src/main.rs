@@ -9,7 +9,7 @@ use std::{
 
 use crate::spreadsheet::{
     actions::{Action, transition},
-    structs::{CellCoords, CellValue, Spreadsheet},
+    structs::{CellCoords, Spreadsheet},
 };
 
 fn main() {
@@ -29,11 +29,6 @@ fn main() {
         // 1. Parse the Action (The "Driver")
         let action = match parts.as_slice() {
             ["set", coord, val] => {
-                let cell_val = val
-                    .parse::<f64>()
-                    .map(CellValue::Number)
-                    .unwrap_or(CellValue::String(val.to_string()));
-
                 let a1 = A1::from_str(coord);
 
                 match a1 {
@@ -42,7 +37,7 @@ fn main() {
 
                         if let RangeOrCell::Cell(address) = a1_ref {
                             let (row, col) = (address.row.y, address.column.x);
-                            Some(Action::UpdateCellXY(row + 1, col + 1, cell_val))
+                            Some(Action::UpdateCellXY(row + 1, col + 1, val.to_string()))
                         } else {
                             None
                         }

@@ -1,7 +1,7 @@
-use crate::spreadsheet::structs::{CellCoords, CellValue, Spreadsheet};
+use crate::spreadsheet::structs::{CellCoords, Spreadsheet};
 
 pub enum Action {
-    UpdateCellXY(usize, usize, CellValue), // (Coordinate, New Value)
+    UpdateCellXY(usize, usize, String), // (Coordinate, New Value)
     ClearBoard,
 }
 
