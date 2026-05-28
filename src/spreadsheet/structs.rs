@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
 pub struct CellCoords {
@@ -18,6 +18,9 @@ pub enum CellValue {
 pub struct Spreadsheet {
     cells: HashMap<CellCoords, CellValue>,
     evaled_cells: HashMap<CellCoords, CellValue>,
+    // dependency_graph: maps a cell to all cells that depend on it
+    // e.g., if C1 depends on A1 and B1, then A1 -> {C1}, B1 -> {C1}
+    dependency_graph: HashMap<CellCoords, HashSet<CellCoords>>,
 }
 
 impl Spreadsheet {
@@ -25,53 +28,151 @@ impl Spreadsheet {
         Self {
             cells: HashMap::new(),
             evaled_cells: HashMap::new(),
+            dependency_graph: HashMap::new(),
         }
     }
 
-    fn evaluate_cell(&mut self, coords: CellCoords) -> Option<CellValue> {
+    // Parse a formula string to extract cell references (e.g., "=A1+B2" -> [A1, B2])
+    fn extract_cell_references(formula: &str) -> Vec<CellCoords> {
+        use a1_notation::{A1, RangeOrCell};
+        use regex::Regex;
+        use std::str::FromStr;
+
+        // Match patterns like A1, B2, Z100, etc.
+        let re = Regex::new(r"[A-Z]+[0-9]+").unwrap();
+        let mut refs = Vec::new();
+
+        for cap in re.captures_iter(formula) {
+            let cell_ref = cap.get(0).unwrap().as_str();
+            // Parse A1 notation to coords using a1_notation
+            if let Ok(a1) = A1::from_str(cell_ref)
+                && let RangeOrCell::Cell(address) = a1.reference
+            {
+                refs.push(CellCoords {
+                    row: address.row.y + 1, // a1_notation is 0-indexed, we use 1-indexed
+                    col: address.column.x + 1,
+                });
+            }
+        }
+
+        refs
+    }
+
+    // Collect a cell and all cells that depend on it (transitively)
+    fn collect_affected_cells(
+        coords: CellCoords,
+        dependency_graph: &HashMap<CellCoords, HashSet<CellCoords>>,
+        affected: &mut HashSet<CellCoords>,
+    ) {
+        affected.insert(coords);
+
+        // Get all cells that depend on this one
+        if let Some(dependents) = dependency_graph.get(&coords) {
+            for dependent in dependents {
+                // Only collect if not already visited (prevents cycles)
+                if !affected.contains(dependent) {
+                    Self::collect_affected_cells(*dependent, dependency_graph, affected);
+                }
+            }
+        }
+    }
+
+    // Invalidate a cell and all cells that depend on it (transitively)
+    // Returns a new evaled_cells HashMap with the specified cells removed
+    fn invalidate_cell_and_dependents(
+        coords: CellCoords,
+        evaled_cells: &HashMap<CellCoords, CellValue>,
+        dependency_graph: &HashMap<CellCoords, HashSet<CellCoords>>,
+    ) -> HashMap<CellCoords, CellValue> {
+        let mut new_evaled = evaled_cells.clone();
+        let mut to_remove = vec![coords];
+        let mut visited = HashSet::new();
+
+        while let Some(current) = to_remove.pop() {
+            if visited.contains(&current) {
+                continue;
+            }
+            visited.insert(current);
+            new_evaled.remove(&current);
+
+            if let Some(dependents) = dependency_graph.get(&current) {
+                for dependent in dependents {
+                    if !visited.contains(dependent) {
+                        to_remove.push(*dependent);
+                    }
+                }
+            }
+        }
+
+        new_evaled
+    }
+
+    fn evaluate_cell(
+        coords: CellCoords,
+        cells: &HashMap<CellCoords, CellValue>,
+        evaled_cells: &HashMap<CellCoords, CellValue>,
+        evaluating_stack: &mut HashSet<CellCoords>,
+    ) -> Option<CellValue> {
         use evalexpr::{ContextWithMutableVariables, HashMapContext, Value, eval_with_context};
 
+        // Check for cycle (self-reference or circular dependency)
+        if evaluating_stack.contains(&coords) {
+            // Return the original formula to break the cycle
+            return cells.get(&coords).cloned();
+        }
+
         // Check if already evaluated (avoid infinite recursion)
-        // NOTE: Won't this cause an evaluated cell to never be re-evaluated even after
-        //       its underlying formula changes?
-        if let Some(evaled) = self.evaled_cells.get(&coords) {
+        if let Some(evaled) = evaled_cells.get(&coords) {
             return Some(evaled.clone());
         }
 
-        let unevaluated_cell_value = self.cells.get(&coords)?.clone();
+        // Mark this cell as being evaluated
+        evaluating_stack.insert(coords);
+
+        let unevaluated_cell_value = cells.get(&coords)?.clone();
 
         match unevaluated_cell_value {
             CellValue::Formula(formula) => {
                 let expression = formula.trim_start_matches('=');
                 let mut context = HashMapContext::new();
 
-                // Build context with all non-formula cells
-                let cells_to_process: Vec<(CellCoords, CellValue)> = self
-                    .cells
-                    .iter()
-                    .filter(|(other_coords, _)| *other_coords != &coords)
-                    .map(|(c, v)| (*c, v.clone()))
-                    .collect();
+                // Extract only the dependencies of this specific formula
+                let dependencies = Self::extract_cell_references(&formula);
 
-                for (other_coords, other_value) in cells_to_process {
+                for dep_coords in dependencies {
                     let var_name =
-                        a1_notation::cell(other_coords.col - 1, other_coords.row - 1).to_string();
-                    match other_value {
-                        CellValue::Number(n) => {
-                            context.set_value(var_name, Value::Float(n)).ok()?;
-                        }
-                        CellValue::String(s) => {
-                            context.set_value(var_name, Value::String(s)).ok()?;
-                        }
-                        CellValue::Formula(_) => {
-                            // Recursively evaluate formula dependencies
-                            if let Some(dependency_result) = self.evaluate_cell(other_coords) {
-                                if let CellValue::Number(n) = dependency_result {
-                                    context.set_value(var_name, Value::Float(n)).ok()?;
+                        a1_notation::cell(dep_coords.col - 1, dep_coords.row - 1).to_string();
+
+                    // Get the dependency value (evaluated if it's a formula)
+                    if let Some(dep_value) = cells.get(&dep_coords) {
+                        match dep_value {
+                            CellValue::Number(n) => {
+                                context.set_value(var_name, Value::Float(*n)).ok()?;
+                            }
+                            CellValue::String(s) => {
+                                context.set_value(var_name, Value::String(s.clone())).ok()?;
+                            }
+                            CellValue::Formula(_) => {
+                                // Recursively evaluate only the specific dependency
+                                if let Some(dependency_result) = Self::evaluate_cell(
+                                    dep_coords,
+                                    cells,
+                                    evaled_cells,
+                                    evaluating_stack,
+                                ) {
+                                    match dependency_result {
+                                        CellValue::Number(n) => {
+                                            context.set_value(var_name, Value::Float(n)).ok()?;
+                                        }
+                                        CellValue::String(s) => {
+                                            context.set_value(var_name, Value::String(s)).ok()?;
+                                        }
+                                        _ => {}
+                                    }
                                 }
                             }
+                            CellValue::Empty => {}
                         }
-                        CellValue::Empty => {} // Skip empty cells
                     }
                 }
 
@@ -79,22 +180,28 @@ impl Spreadsheet {
                 match eval_with_context(expression, &context) {
                     Ok(Value::Float(n)) => {
                         let result = CellValue::Number(n);
-                        self.evaled_cells.insert(coords, result.clone());
+                        evaluating_stack.remove(&coords);
                         Some(result)
                     }
                     Ok(Value::Int(n)) => {
                         let result = CellValue::Number(n as f64);
-                        self.evaled_cells.insert(coords, result.clone());
+                        evaluating_stack.remove(&coords);
                         Some(result)
                     }
-                    _ => Some(CellValue::Formula(formula.clone())), // Return original if evaluation fails
+                    _ => {
+                        evaluating_stack.remove(&coords);
+                        Some(CellValue::Formula(formula.clone())) // Return original if evaluation fails
+                    }
                 }
             }
-            _ => Some(unevaluated_cell_value), // Non-formula cells return as-is
+            _ => {
+                evaluating_stack.remove(&coords);
+                Some(unevaluated_cell_value) // Non-formula cells return as-is
+            }
         }
     }
 
-    pub fn set_cell_value(mut self, coords: CellCoords, raw_val: String) -> Self {
+    pub fn set_cell_value(self, coords: CellCoords, raw_val: String) -> Self {
         // Parse String to CellValue
         // If empty or blank, parse as `CellValue::Empty`
         // If parse-able to an `f64`, parse as `CellValue::Number`
@@ -113,15 +220,64 @@ impl Spreadsheet {
             }
         };
 
-        self.cells.insert(coords, cell_value);
-        self.evaluate_cell(coords);
-        self
+        // Collect all affected cells
+        let mut affected = HashSet::new();
+        Self::collect_affected_cells(coords, &self.dependency_graph, &mut affected);
+
+        // Remove old dependencies for this cell (if it was a formula before)
+        let mut new_dependency_graph = self.dependency_graph.clone();
+        if let Some(CellValue::Formula(old_formula)) = self.cells.get(&coords) {
+            let old_deps = Self::extract_cell_references(old_formula);
+            for dep in old_deps {
+                if let Some(deps) = new_dependency_graph.get_mut(&dep) {
+                    deps.remove(&coords);
+                }
+            }
+        }
+
+        // Add new dependencies if this is a formula
+        if let CellValue::Formula(formula) = &cell_value {
+            let new_deps = Self::extract_cell_references(formula);
+            for dep in new_deps {
+                new_dependency_graph.entry(dep).or_default().insert(coords);
+            }
+        }
+
+        // Invalidate this cell and all its dependents
+        let new_evaled_cells =
+            Self::invalidate_cell_and_dependents(coords, &self.evaled_cells, &new_dependency_graph);
+
+        // Insert the new cell value
+        let mut new_cells = self.cells;
+        new_cells.insert(coords, cell_value);
+
+        // Re-evaluate all affected cells
+        let mut final_evaled = new_evaled_cells;
+        let mut evaluating_stack = HashSet::new();
+        for affected_coord in affected {
+            if let Some(result) = Self::evaluate_cell(
+                affected_coord,
+                &new_cells,
+                &final_evaled,
+                &mut evaluating_stack,
+            ) {
+                final_evaled.insert(affected_coord, result);
+            }
+        }
+
+        Spreadsheet {
+            cells: new_cells,
+            evaled_cells: final_evaled,
+            dependency_graph: new_dependency_graph,
+        }
     }
 
-    pub fn clear_cells(mut self) -> Self {
-        self.cells.clear();
-        self.evaled_cells.clear();
-        self
+    pub fn clear_cells(self) -> Self {
+        Spreadsheet {
+            cells: HashMap::new(),
+            evaled_cells: HashMap::new(),
+            dependency_graph: HashMap::new(),
+        }
     }
 
     pub fn get_cell_value(&self, coords: &CellCoords) -> Option<&CellValue> {

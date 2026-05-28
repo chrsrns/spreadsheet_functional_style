@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 a1_notation = "0.6.3"
 evalexpr = "11"
+regex = "1"
