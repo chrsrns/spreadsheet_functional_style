@@ -143,3 +143,112 @@ impl Default for Spreadsheet {
         Spreadsheet::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cell_set_and_get() {
+        let spreadsheet = Spreadsheet::new();
+        let coords = CellCoords { row: 1, col: 1 };
+        let spreadsheet = spreadsheet.set_cell_value(coords, "42".to_string());
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords),
+            Some(&CellValue::Number(42.0))
+        );
+    }
+
+    #[test]
+    fn test_cell_parsing() {
+        let spreadsheet = Spreadsheet::new();
+        let coords = CellCoords { row: 1, col: 1 };
+
+        // Test that numbers are stored and can be retrieved
+        let spreadsheet = spreadsheet.set_cell_value(coords, "42".to_string());
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords),
+            Some(&CellValue::Number(42.0))
+        );
+
+        // Test that strings are stored and can be retrieved
+        let coords2 = CellCoords { row: 1, col: 2 };
+        let spreadsheet = spreadsheet.set_cell_value(coords2, "hello".to_string());
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords2),
+            Some(&CellValue::String("hello".to_string()))
+        );
+
+        // Test that formulas are stored and can be retrieved
+        let coords3 = CellCoords { row: 1, col: 3 };
+        let spreadsheet = spreadsheet.set_cell_value(coords3, "=A1+B1".to_string());
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords3),
+            Some(&CellValue::Formula("=A1+B1".to_string()))
+        );
+
+        // Test that empty values are handled
+        let coords4 = CellCoords { row: 1, col: 4 };
+        let spreadsheet = spreadsheet.set_cell_value(coords4, "".to_string());
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords4),
+            Some(&CellValue::Empty)
+        );
+
+        // Test that whitespace-only values are treated as empty
+        let coords5 = CellCoords { row: 1, col: 5 };
+        let spreadsheet = spreadsheet.set_cell_value(coords5, "   ".to_string());
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords5),
+            Some(&CellValue::Empty)
+        );
+    }
+
+    #[test]
+    fn test_simple_formula_evaluation() {
+        let mut spreadsheet = Spreadsheet::new();
+
+        // Set up cells: A1=10, B1=20, C1=A1+B1 (should evaluate to 30)
+        let coords_a1 = CellCoords { row: 1, col: 1 };
+        let coords_b1 = CellCoords { row: 1, col: 2 };
+        let coords_c1 = CellCoords { row: 1, col: 3 };
+
+        spreadsheet = spreadsheet.set_cell_value(coords_a1, "10".to_string());
+        spreadsheet = spreadsheet.set_cell_value(coords_b1, "20".to_string());
+        spreadsheet = spreadsheet.set_cell_value(coords_c1, "=10+20".to_string());
+
+        // After evaluation, C1 should contain the evaluated result (30)
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords_c1),
+            Some(&CellValue::Number(30.0))
+        );
+    }
+
+    #[test]
+    fn test_formula_referencing_other_formulas() {
+        let mut spreadsheet = Spreadsheet::new();
+
+        // Set up cells: A1=5, B1=10, C1=A1*2 (should be 10), D1=B1+C1 (should be 20)
+        let coords_a1 = CellCoords { row: 1, col: 1 };
+        let coords_b1 = CellCoords { row: 1, col: 2 };
+        let coords_c1 = CellCoords { row: 1, col: 3 };
+        let coords_d1 = CellCoords { row: 1, col: 4 };
+
+        spreadsheet = spreadsheet.set_cell_value(coords_a1, "5".to_string());
+        spreadsheet = spreadsheet.set_cell_value(coords_b1, "10".to_string());
+        spreadsheet = spreadsheet.set_cell_value(coords_c1, "=A1*2".to_string());
+        spreadsheet = spreadsheet.set_cell_value(coords_d1, "=B1+C1".to_string());
+
+        // C1 should evaluate A1*2 = 5*2 = 10
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords_c1),
+            Some(&CellValue::Number(10.0))
+        );
+
+        // D1 should evaluate B1+C1 = 10+10 = 20
+        assert_eq!(
+            spreadsheet.get_cell_value(&coords_d1),
+            Some(&CellValue::Number(20.0))
+        );
+    }
+}
