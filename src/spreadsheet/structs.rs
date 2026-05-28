@@ -1,12 +1,12 @@
-use std::{cell::Cell, collections::HashMap};
+use std::collections::HashMap;
 
-#[derive(Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
 pub struct CellCoords {
     pub row: usize,
     pub col: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum CellValue {
     Empty,
     Number(f64),
@@ -28,8 +28,71 @@ impl Spreadsheet {
         }
     }
 
-    // TODO: Implement
-    fn evaluate(&self) {}
+    fn evaluate_cell(&mut self, coords: CellCoords) -> Option<CellValue> {
+        use evalexpr::{ContextWithMutableVariables, HashMapContext, Value, eval_with_context};
+
+        // Check if already evaluated (avoid infinite recursion)
+        // NOTE: Won't this cause an evaluated cell to never be re-evaluated even after
+        //       its underlying formula changes?
+        if let Some(evaled) = self.evaled_cells.get(&coords) {
+            return Some(evaled.clone());
+        }
+
+        let unevaluated_cell_value = self.cells.get(&coords)?.clone();
+
+        match unevaluated_cell_value {
+            CellValue::Formula(formula) => {
+                let expression = formula.trim_start_matches('=');
+                let mut context = HashMapContext::new();
+
+                // Build context with all non-formula cells
+                let cells_to_process: Vec<(CellCoords, CellValue)> = self
+                    .cells
+                    .iter()
+                    .filter(|(other_coords, _)| *other_coords != &coords)
+                    .map(|(c, v)| (*c, v.clone()))
+                    .collect();
+
+                for (other_coords, other_value) in cells_to_process {
+                    let var_name =
+                        a1_notation::cell(other_coords.col - 1, other_coords.row - 1).to_string();
+                    match other_value {
+                        CellValue::Number(n) => {
+                            context.set_value(var_name, Value::Float(n)).ok()?;
+                        }
+                        CellValue::String(s) => {
+                            context.set_value(var_name, Value::String(s)).ok()?;
+                        }
+                        CellValue::Formula(_) => {
+                            // Recursively evaluate formula dependencies
+                            if let Some(dependency_result) = self.evaluate_cell(other_coords) {
+                                if let CellValue::Number(n) = dependency_result {
+                                    context.set_value(var_name, Value::Float(n)).ok()?;
+                                }
+                            }
+                        }
+                        CellValue::Empty => {} // Skip empty cells
+                    }
+                }
+
+                // Evaluate the current formula
+                match eval_with_context(expression, &context) {
+                    Ok(Value::Float(n)) => {
+                        let result = CellValue::Number(n);
+                        self.evaled_cells.insert(coords, result.clone());
+                        Some(result)
+                    }
+                    Ok(Value::Int(n)) => {
+                        let result = CellValue::Number(n as f64);
+                        self.evaled_cells.insert(coords, result.clone());
+                        Some(result)
+                    }
+                    _ => Some(CellValue::Formula(formula.clone())), // Return original if evaluation fails
+                }
+            }
+            _ => Some(unevaluated_cell_value), // Non-formula cells return as-is
+        }
+    }
 
     pub fn set_cell_value(mut self, coords: CellCoords, raw_val: String) -> Self {
         // Parse String to CellValue
@@ -51,7 +114,7 @@ impl Spreadsheet {
         };
 
         self.cells.insert(coords, cell_value);
-        self.evaluate();
+        self.evaluate_cell(coords);
         self
     }
 
